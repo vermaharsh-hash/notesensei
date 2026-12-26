@@ -3,6 +3,7 @@ import streamlit as st
 from dotenv import load_dotenv
 from core import make_client, build_index, create_chat, ask_jarvis
 
+
 load_dotenv()
 st.set_page_config(page_title="NoteSensei", page_icon="📚")
 st.title("📚 NoteSensei")
@@ -32,6 +33,8 @@ div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarAssista
 FREE_LIMIT = 10
 MAX_FREE_PDFS = 4 
 MAX_PDF_MB = 50
+MAX_OCR_FREE = 5
+MAX_OCR_OWN = 20
 
 
 def default_key():
@@ -77,20 +80,28 @@ if not using_own_key:
 
 uploaded = st.sidebar.file_uploader("Upload PDF", type="pdf", accept_multiple_files=True)
 names = [f.name for f in uploaded]
+strict = st.sidebar.checkbox("Answer only from notes.")
+force_ocr = st.sidebar.checkbox("Handwritten / scanned notes mode")
 
-if uploaded and names != s.pdf_name:
+sig = (tuple(names), force_ocr)
+if uploaded and sig != s.pdf_name:
     if not using_own_key and len(uploaded) > MAX_FREE_PDFS:
         st.sidebar.error(f"Max PDFs in free mode : {MAX_FREE_PDFS}. Use your own key or upload less pdf.")
     elif any(f.size > MAX_PDF_MB * 1024 * 1024 for f in uploaded):
         st.sidebar.error(f"Each PDF size should be less than {MAX_PDF_MB} MB")
     else:
-        s.pdf_name = names
+        s.pdf_name = sig
         s.collection = None
         s.chat = create_chat(s.client)
         s.messages = []
         with st.spinner("Analyzing PDFs..."):
             try:
-                s.collection = build_index(s.client, uploaded)
+                limit = MAX_OCR_OWN if using_own_key else MAX_OCR_FREE
+                s.collection, ocr_used, skipped = build_index(s.client, uploaded, limit, force_ocr)
+                if ocr_used:
+                    st.sidebar.info(f"{ocr_used} scanned/handwritten pages were read by NoteSensei.")
+                if skipped:
+                    st.sidebar.warning(f"{skipped} pages were skipped due to limit. Please use your own API key for proper usage.")
             except Exception as e:
                 st.sidebar.error(str(e))
 
@@ -109,7 +120,7 @@ if query:
 
     st.chat_message("user").write(query)
     try:
-        answer = ask_jarvis(s.client, s.collection, s.chat, query)
+        answer = ask_jarvis(s.client, s.collection, s.chat, query, strict)
         if not using_own_key:
             s.count += 1
     except Exception:
