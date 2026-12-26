@@ -5,6 +5,9 @@ import chromadb
 import io
 from pypdf import PdfReader, PdfWriter
 from google.genai import types
+from docx import Document
+from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 THRESHOLD = 0.35
 CHAT_MODEL = "gemini-3.5-flash-lite"
@@ -17,7 +20,7 @@ def make_client(api_key):
     return genai.Client(api_key=api_key)
 
 
-OCR_PROMPT = ("Transcribe all the handwritten text in this document as plain text. "
+OCR_PROMPT = ("Transcribe all the text (handwritten or printed) in this file as plain text. "
               "Do NOT use LaTeX, markdown or special formatting. "
               "Write math in simple text (like n x n, 2^r). "
               "For each diagram, table or drawing, write one short line like [Diagram: description]. "
@@ -25,14 +28,18 @@ OCR_PROMPT = ("Transcribe all the handwritten text in this document as plain tex
 MIN_TEXT_CHARS = 30
 
 
+def ocr_bytes(client, data, mime):
+    part = types.Part.from_bytes(data=data, mime_type=mime)
+    chat = client.chats.create(model=CHAT_MODEL)
+    return chat.send_message([part, OCR_PROMPT]).text
+
+
 def ocr_page(client, page):
     writer = PdfWriter()
     writer.add_page(page)
     buf = io.BytesIO()
     writer.write(buf)
-    part = types.Part.from_bytes(data=buf.getvalue(), mime_type="application/pdf")
-    chat = client.chats.create(model=CHAT_MODEL)
-    return chat.send_message([part, OCR_PROMPT]).text
+    return ocr_bytes(client, buf.getvalue(), "application/pdf")
 
 
 def load_pdf(client, file, ocr_left, force_ocr=False):
@@ -48,6 +55,87 @@ def load_pdf(client, file, ocr_left, force_ocr=False):
                 skipped += 1
         text += t + "\n"
     return text, used, skipped
+
+
+def load_txt(file):
+    return file.getvalue().decode("utf-8", errors="ignore")
+
+
+MIN_IMG_BYTES = 10_000
+OK_MIMES = ("image/png", "image/jpeg", "image/webp")
+
+
+def ocr_embedded(client, blob, mime, ocr_left):
+    if mime not in OK_MIMES or len(blob) < MIN_IMG_BYTES:
+        return "", 0, 0
+    if ocr_left < 1:
+        return "", 0, 1
+    return ocr_bytes(client, blob, mime), 1, 0
+
+
+def load_docx(client, file, ocr_left):
+    doc = Document(io.BytesIO(file.getvalue()))
+    parts = [p.text for p in doc.paragraphs if p.text.strip()]
+    for table in doc.tables:
+        for row in table.rows:
+            parts.append(" | ".join(cell.text.strip() for cell in row.cells))
+
+    used, skipped = 0, 0
+    for rel in doc.part.rels.values():
+        if "image" in rel.reltype:
+            t, u, sk = ocr_embedded(client, rel.target_part.blob,
+                                    rel.target_part.content_type, ocr_left - used)
+            used += u
+            skipped += sk
+            if t:
+                parts.append(t)
+    return "\n".join(parts), used, skipped
+
+
+def load_pptx(client, file, ocr_left):
+    prs = Presentation(io.BytesIO(file.getvalue()))
+    parts, used, skipped = [], 0, 0
+    for n, slide in enumerate(prs.slides, start=1):
+        parts.append(f"Slide {n}:")
+        for shape in slide.shapes:
+            if shape.has_text_frame and shape.text_frame.text.strip():
+                parts.append(shape.text_frame.text)
+            if getattr(shape, "has_table", False) and shape.has_table:
+                for row in shape.table.rows:
+                    parts.append(" | ".join(c.text.strip() for c in row.cells))
+            if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                try:
+                    t, u, sk = ocr_embedded(client, shape.image.blob,
+                                            shape.image.content_type, ocr_left - used)
+                except Exception:
+                    continue
+                used += u
+                skipped += sk
+                if t:
+                    parts.append(t)
+    return "\n".join(parts), used, skipped
+
+
+def load_image(client, file, ext, ocr_left):
+    if ocr_left < 1:
+        return "", 0, 1
+    mime = "image/png" if ext == "png" else "image/jpeg"
+    return ocr_bytes(client, file.getvalue(), mime), 1, 0
+
+
+def load_file(client, file, ocr_left, force_ocr=False):
+    ext = file.name.lower().rsplit(".", 1)[-1]
+    if ext == "pdf":
+        return load_pdf(client, file, ocr_left, force_ocr)
+    if ext in ("txt", "md"):
+        return load_txt(file), 0, 0
+    if ext == "docx":
+        return load_docx(client, file, ocr_left)
+    if ext == "pptx":
+        return load_pptx(client, file, ocr_left)
+    if ext in ("jpg", "jpeg", "png"):
+        return load_image(client, file, ext, ocr_left)
+    raise ValueError(f"'{file.name}' file format not supported.")
 
 
 def get_embedding(client, text):
@@ -73,7 +161,7 @@ def build_index(client, files, max_ocr_pages=5, force_ocr=False):
 
     total, ocr_used, skipped = 0, 0, 0
     for f in files:
-        text, used, sk = load_pdf(client, f, max_ocr_pages - ocr_used, force_ocr)
+        text, used, sk = load_file(client, f, max_ocr_pages - ocr_used, force_ocr)
         ocr_used += used
         skipped += sk
         chunks = chunk_text(text)
@@ -88,7 +176,7 @@ def build_index(client, files, max_ocr_pages=5, force_ocr=False):
         total += len(chunks)
 
     if total == 0:
-        raise ValueError("Could not fetch text from PDF.")
+        raise ValueError("Could not fetch text from provided Files.")
     return collection, ocr_used, skipped
 
 

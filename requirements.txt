@@ -3,3 +3,5 @@ google-genai
 pypdf
 chromadb
 python-dotenv
+python-docx
+python-pptx

@@ -78,7 +78,11 @@ if not using_own_key:
 
 # ---- PDFs ----
 
-uploaded = st.sidebar.file_uploader("Upload PDF", type="pdf", accept_multiple_files=True)
+uploaded = st.sidebar.file_uploader(
+    "Upload your files (PDF, DOCX, PPTX, TXT, image)",
+    type=["pdf", "txt", "md", "docx", "pptx", "jpg", "jpeg", "png"],
+    accept_multiple_files=True,
+)
 names = [f.name for f in uploaded]
 strict = st.sidebar.checkbox("Answer only from notes.")
 force_ocr = st.sidebar.checkbox("Handwritten / scanned notes mode")
