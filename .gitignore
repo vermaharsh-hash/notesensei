@@ -1,0 +1,6 @@
+.env
+venv/
+chroma_db/
+chat_history.json
+__pycache__/
+.streamlit/secrets.toml
