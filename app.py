@@ -6,6 +6,28 @@ from core import make_client, build_index, create_chat, ask_jarvis
 load_dotenv()
 st.set_page_config(page_title="NoteSensei", page_icon="📚")
 st.title("📚 NoteSensei")
+st.markdown("""
+<style>
+div[data-testid="stChatMessage"] {
+    max-width: 80%;
+    border-radius: 16px;
+    padding: 0.5rem 1rem;
+    margin-bottom: 0.5rem;
+}
+/* user: right side, hara bubble */
+div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarUser"]) {
+    flex-direction: row-reverse;
+    margin-left: auto;
+    background: rgba(37, 211, 102, 0.15);
+}
+/* assistant: left side, grey bubble */
+div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarAssistant"]) {
+    margin-right: auto;
+    background: rgba(128, 128, 128, 0.15);
+}
+</style>
+""", unsafe_allow_html=True)
+
 
 FREE_LIMIT = 10
 MAX_FREE_PDFS = 4 

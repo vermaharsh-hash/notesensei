@@ -6,7 +6,7 @@ import chromadb
 THRESHOLD = 0.35
 CHAT_MODEL = "gemini-3.5-flash-lite"
 EMBED_MODEL = "gemini-embedding-001"
-SYSTEM_PROMPT = ("You are NoteSensei, a friend and a study assistant. "
+SYSTEM_PROMPT = ("You are NoteSensei, a great friend and a study assistant."
                  "Answer clearly and simply, like a good teacher."
                  "Keep answers short unless asked for detail.")
 
